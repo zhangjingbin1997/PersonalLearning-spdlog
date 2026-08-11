@@ -4,10 +4,10 @@
 #pragma once
 
 #include <spdlog/common.h>
-#include <spdlog/details/circular_q.h>
 #include <spdlog/details/file_helper.h>
 #include <spdlog/details/null_mutex.h>
 #include <spdlog/details/os.h>
+#include <spdlog/details/periodic_rotation.h>
 #include <spdlog/details/synchronous_factory.h>
 #include <spdlog/fmt/chrono.h>
 #include <spdlog/fmt/fmt.h>
@@ -80,21 +80,18 @@ public:
           rotation_m_(rotation_minute),
           file_helper_{event_handlers},
           truncate_(truncate),
-          max_files_(max_files),
-          filenames_q_() {
+          filenames_q_(max_files) {
         if (rotation_hour < 0 || rotation_hour > 23 || rotation_minute < 0 ||
             rotation_minute > 59) {
             throw_spdlog_ex("daily_file_sink: Invalid rotation time in ctor");
         }
 
         auto now = log_clock::now();
-        const auto new_filename = FileNameCalc::calc_filename(base_filename_, now_tm(now));
+        const auto new_filename =
+            FileNameCalc::calc_filename(base_filename_, details::local_tm(now));
         file_helper_.open(new_filename, truncate_);
         rotation_tp_ = next_rotation_tp_();
-
-        if (max_files_ > 0) {
-            init_filenames_q_();
-        }
+        filenames_q_.scan_existing<FileNameCalc>(base_filename_, rotation_period());
     }
 
     filename_t filename() {
@@ -107,7 +104,8 @@ protected:
         auto time = msg.time;
         bool should_rotate = time >= rotation_tp_;
         if (should_rotate) {
-            const auto new_filename = FileNameCalc::calc_filename(base_filename_, now_tm(time));
+            const auto new_filename =
+                FileNameCalc::calc_filename(base_filename_, details::local_tm(time));
             file_helper_.open(new_filename, truncate_);
             rotation_tp_ = next_rotation_tp_();
         }
@@ -116,41 +114,19 @@ protected:
         file_helper_.write(formatted);
 
         // Do the cleaning only at the end because it might throw on failure.
-        if (should_rotate && max_files_ > 0) {
-            delete_old_();
+        if (should_rotate) {
+            filenames_q_.rotate(file_helper_.filename(), "daily");
         }
     }
 
     void flush_() override { file_helper_.flush(); }
 
 private:
-    void init_filenames_q_() {
-        using details::os::path_exists;
-
-        filenames_q_ = details::circular_q<filename_t>(static_cast<size_t>(max_files_));
-        std::vector<filename_t> filenames;
-        auto now = log_clock::now();
-        while (filenames.size() < max_files_) {
-            const auto new_filename = FileNameCalc::calc_filename(base_filename_, now_tm(now));
-            if (!path_exists(new_filename)) {
-                break;
-            }
-            filenames.emplace_back(new_filename);
-            now -= std::chrono::hours(24);
-        }
-        for (auto iter = filenames.rbegin(); iter != filenames.rend(); ++iter) {
-            filenames_q_.push_back(std::move(*iter));
-        }
-    }
-
-    tm now_tm(log_clock::time_point tp) {
-        time_t tnow = log_clock::to_time_t(tp);
-        return details::os::localtime(tnow);
-    }
+    static log_clock::duration rotation_period() { return std::chrono::hours(24); }
 
     log_clock::time_point next_rotation_tp_() {
         auto now = log_clock::now();
-        tm date = now_tm(now);
+        tm date = details::local_tm(now);
         date.tm_hour = rotation_h_;
         date.tm_min = rotation_m_;
         date.tm_sec = 0;
@@ -158,27 +134,7 @@ private:
         if (rotation_time > now) {
             return rotation_time;
         }
-        return {rotation_time + std::chrono::hours(24)};
-    }
-
-    // Delete the file N rotations ago.
-    // Throw spdlog_ex on failure to delete the old file.
-    void delete_old_() {
-        using details::os::filename_to_str;
-        using details::os::remove_if_exists;
-
-        filename_t current_file = file_helper_.filename();
-        if (filenames_q_.full()) {
-            auto old_filename = std::move(filenames_q_.front());
-            filenames_q_.pop_front();
-            bool ok = remove_if_exists(old_filename) == 0;
-            if (!ok) {
-                filenames_q_.push_back(std::move(current_file));
-                throw_spdlog_ex("Failed removing daily file " + filename_to_str(old_filename),
-                                errno);
-            }
-        }
-        filenames_q_.push_back(std::move(current_file));
+        return {rotation_time + rotation_period()};
     }
 
     filename_t base_filename_;
@@ -187,8 +143,7 @@ private:
     log_clock::time_point rotation_tp_;
     details::file_helper file_helper_;
     bool truncate_;
-    uint16_t max_files_;
-    details::circular_q<filename_t> filenames_q_;
+    details::rotated_filenames_q filenames_q_;
 };
 
 using daily_file_sink_mt = daily_file_sink<std::mutex>;
