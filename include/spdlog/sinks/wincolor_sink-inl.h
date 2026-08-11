@@ -139,14 +139,17 @@ void SPDLOG_INLINE wincolor_sink<ConsoleMutex>::print_range_(const memory_buf_t 
         details::os::utf8_to_wstrbuf(string_view_t(formatted.data() + start, end - start),
                                      wformatted);
         auto size = static_cast<DWORD>(wformatted.size());
-        auto ignored = ::WriteConsoleW(static_cast<HANDLE>(out_handle_), wformatted.data(), size,
-                                       nullptr, nullptr);
+        auto ok = ::WriteConsoleW(static_cast<HANDLE>(out_handle_), wformatted.data(), size,
+                                  nullptr, nullptr) != 0;
 #else
         auto size = static_cast<DWORD>(end - start);
-        auto ignored = ::WriteConsoleA(static_cast<HANDLE>(out_handle_), formatted.data() + start,
-                                       size, nullptr, nullptr);
+        auto ok = ::WriteConsoleA(static_cast<HANDLE>(out_handle_), formatted.data() + start, size,
+                                  nullptr, nullptr) != 0;
 #endif
-        (void)(ignored);
+        if (!ok) {
+            throw_spdlog_ex("wincolor_sink: WriteConsole() failed. GetLastError(): " +
+                            std::to_string(::GetLastError()));
+        }
     }
 }
 
@@ -154,9 +157,12 @@ template <typename ConsoleMutex>
 void SPDLOG_INLINE wincolor_sink<ConsoleMutex>::write_to_file_(const memory_buf_t &formatted) {
     auto size = static_cast<DWORD>(formatted.size());
     DWORD bytes_written = 0;
-    auto ignored = ::WriteFile(static_cast<HANDLE>(out_handle_), formatted.data(), size,
-                               &bytes_written, nullptr);
-    (void)(ignored);
+    auto ok = ::WriteFile(static_cast<HANDLE>(out_handle_), formatted.data(), size, &bytes_written,
+                          nullptr) != 0;
+    if (!ok) {
+        throw_spdlog_ex("wincolor_sink: WriteFile() failed. GetLastError(): " +
+                        std::to_string(::GetLastError()));
+    }
 }
 
 // wincolor_stdout_sink

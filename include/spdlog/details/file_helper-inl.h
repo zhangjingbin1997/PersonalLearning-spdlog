@@ -21,7 +21,18 @@ namespace details {
 SPDLOG_INLINE file_helper::file_helper(const file_event_handlers &event_handlers)
     : event_handlers_(event_handlers) {}
 
-SPDLOG_INLINE file_helper::~file_helper() { close(); }
+SPDLOG_INLINE file_helper::~file_helper() {
+    // a destructor must not throw, so a failure to close (e.g. flush of buffered data failed)
+    // can only be ignored here. call close() explicitly to observe such errors.
+#ifdef SPDLOG_NO_EXCEPTIONS
+    close();
+#else
+    try {
+        close();
+    } catch (...) {
+    }
+#endif
+}
 
 SPDLOG_INLINE void file_helper::open(const filename_t &fname, bool truncate) {
     close();
@@ -45,7 +56,9 @@ SPDLOG_INLINE void file_helper::open(const filename_t &fname, bool truncate) {
             if (os::fopen_s(&tmp, fname, trunc_mode)) {
                 continue;
             }
-            std::fclose(tmp);
+            if (std::fclose(tmp) != 0) {
+                continue;
+            }
         }
         if (!os::fopen_s(&fd_, fname, mode)) {
             if (event_handlers_.after_open) {
@@ -86,11 +99,17 @@ SPDLOG_INLINE void file_helper::close() {
             event_handlers_.before_close(filename_, fd_);
         }
 
-        std::fclose(fd_);
+        // fclose() flushes the file buffer, so its failure means log data was lost
+        auto close_failed = std::fclose(fd_) != 0;
+        auto close_errno = errno;
         fd_ = nullptr;
 
         if (event_handlers_.after_close) {
             event_handlers_.after_close(filename_);
+        }
+
+        if (close_failed) {
+            throw_spdlog_ex("Failed closing file " + os::filename_to_str(filename_), close_errno);
         }
     }
 }
