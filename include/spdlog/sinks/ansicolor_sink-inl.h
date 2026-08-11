@@ -10,6 +10,9 @@
 #include <spdlog/details/os.h>
 #include <spdlog/pattern_formatter.h>
 
+#include <cerrno>
+#include <cstdio>
+
 SPDLOG_NAMESPACE_BEGIN
 namespace sinks {
 
@@ -59,13 +62,13 @@ SPDLOG_INLINE void ansicolor_sink<ConsoleMutex>::log(const details::log_msg &msg
     {
         print_range_(formatted, 0, formatted.size());
     }
-    fflush(target_file_);
+    flush_target_();
 }
 
 template <typename ConsoleMutex>
 SPDLOG_INLINE void ansicolor_sink<ConsoleMutex>::flush() {
     std::lock_guard<mutex_t> lock(mutex_);
-    fflush(target_file_);
+    flush_target_();
 }
 
 template <typename ConsoleMutex>
@@ -113,14 +116,25 @@ SPDLOG_INLINE void ansicolor_sink<ConsoleMutex>::set_color_mode_(color_mode mode
 template <typename ConsoleMutex>
 SPDLOG_INLINE void ansicolor_sink<ConsoleMutex>::print_ccode_(
     const string_view_t &color_code) const {
-    details::os::fwrite_bytes(color_code.data(), color_code.size(), target_file_);
+    if (!details::os::fwrite_bytes(color_code.data(), color_code.size(), target_file_)) {
+        throw_spdlog_ex("ansicolor_sink: failed writing to console", errno);
+    }
 }
 
 template <typename ConsoleMutex>
 SPDLOG_INLINE void ansicolor_sink<ConsoleMutex>::print_range_(const memory_buf_t &formatted,
                                                               size_t start,
                                                               size_t end) const {
-    details::os::fwrite_bytes(formatted.data() + start, end - start, target_file_);
+    if (!details::os::fwrite_bytes(formatted.data() + start, end - start, target_file_)) {
+        throw_spdlog_ex("ansicolor_sink: failed writing to console", errno);
+    }
+}
+
+template <typename ConsoleMutex>
+SPDLOG_INLINE void ansicolor_sink<ConsoleMutex>::flush_target_() const {
+    if (std::fflush(target_file_) != 0) {
+        throw_spdlog_ex("ansicolor_sink: failed flushing console", errno);
+    }
 }
 
 template <typename ConsoleMutex>

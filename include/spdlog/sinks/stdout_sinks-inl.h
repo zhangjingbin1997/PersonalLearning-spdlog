@@ -7,6 +7,8 @@
 #include <spdlog/sinks/stdout_sinks.h>
 #endif
 
+#include <cerrno>
+#include <cstdio>
 #include <memory>
 #include <spdlog/details/console_globals.h>
 #include <spdlog/pattern_formatter.h>
@@ -68,15 +70,22 @@ SPDLOG_INLINE void stdout_sink_base<ConsoleMutex>::log(const details::log_msg &m
     std::lock_guard<mutex_t> lock(mutex_);
     memory_buf_t formatted;
     formatter_->format(msg, formatted);
-    details::os::fwrite_bytes(formatted.data(), formatted.size(), file_);
-#endif                // _WIN32
-    ::fflush(file_);  // flush every line to terminal
+    if (!details::os::fwrite_bytes(formatted.data(), formatted.size(), file_)) {
+        throw_spdlog_ex("stdout_sink_base: failed writing to console", errno);
+    }
+#endif  // _WIN32
+    // flush every line to terminal
+    if (std::fflush(file_) != 0) {
+        throw_spdlog_ex("stdout_sink_base: failed flushing console", errno);
+    }
 }
 
 template <typename ConsoleMutex>
 SPDLOG_INLINE void stdout_sink_base<ConsoleMutex>::flush() {
     std::lock_guard<mutex_t> lock(mutex_);
-    fflush(file_);
+    if (std::fflush(file_) != 0) {
+        throw_spdlog_ex("stdout_sink_base: failed flushing console", errno);
+    }
 }
 
 template <typename ConsoleMutex>

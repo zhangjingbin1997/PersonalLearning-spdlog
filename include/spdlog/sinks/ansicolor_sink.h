@@ -89,6 +89,7 @@ private:
     void set_color_mode_(color_mode mode);
     void print_ccode_(const string_view_t &color_code) const;
     void print_range_(const memory_buf_t &formatted, size_t start, size_t end) const;
+    void flush_target_() const;
     static std::string to_string_(const string_view_t &sv);
 };
 

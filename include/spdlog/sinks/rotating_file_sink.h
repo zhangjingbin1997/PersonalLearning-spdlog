@@ -49,7 +49,9 @@ private:
 
     // delete the target if exists, and rename the src file to target
     // return true on success, false otherwise.
-    bool rename_file_(const filename_t &src_filename, const filename_t &target_filename);
+    bool rename_file_(const filename_t &src_filename,
+                      const filename_t &target_filename,
+                      int &rename_errno);
 
     filename_t base_filename_;
     std::size_t max_size_;

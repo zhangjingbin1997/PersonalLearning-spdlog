@@ -3,6 +3,9 @@
  * https://raw.githubusercontent.com/gabime/spdlog/master/LICENSE
  */
 #include "includes.h"
+#include "test_sink.h"
+
+#include "spdlog/sinks/dist_sink.h"
 
 #include <iostream>
 
@@ -109,4 +112,23 @@ TEST_CASE("async_error_handler2", "[errors]") {
 
     spdlog::init_thread_pool(128, 1);
     REQUIRE(file_contents("test_logs/custom_err2.txt") == err_msg);
+}
+
+// a failing sub sink must not prevent the other sub sinks from getting the message,
+// and its error must still reach the logger error handler
+TEST_CASE("dist_sink_error_propagation", "[errors]") {
+    spdlog::drop_all();
+    auto dist_sink = std::make_shared<spdlog::sinks::dist_sink_mt>();
+    auto ok_sink = std::make_shared<spdlog::sinks::test_sink_mt>();
+    dist_sink->add_sink(std::make_shared<failing_sink>());
+    dist_sink->add_sink(ok_sink);
+
+    spdlog::logger logger("dist_logger", dist_sink);
+    logger.set_error_handler([=](const std::string &) { throw custom_ex(); });
+
+    REQUIRE_THROWS_AS(logger.info("Some message"), custom_ex);
+    REQUIRE(ok_sink->msg_counter() == 1);
+
+    REQUIRE_THROWS_AS(logger.flush(), custom_ex);
+    REQUIRE(ok_sink->flush_counter() == 1);
 }

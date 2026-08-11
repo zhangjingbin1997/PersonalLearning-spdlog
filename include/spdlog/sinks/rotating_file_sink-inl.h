@@ -152,18 +152,19 @@ SPDLOG_INLINE void rotating_file_sink<Mutex>::rotate_() {
         }
         filename_t target = calc_filename(base_filename_, i);
 
-        if (!rename_file_(src, target)) {
+        int rename_errno = 0;
+        if (!rename_file_(src, target, rename_errno)) {
             // if failed try again after a small delay.
             // this is a workaround to a windows issue, where very high rotation
             // rates can cause the rename to fail with permission denied (because of antivirus?).
             details::os::sleep_for_millis(100);
-            if (!rename_file_(src, target)) {
+            if (!rename_file_(src, target, rename_errno)) {
                 file_helper_.reopen(
                     true);  // truncate the log file anyway to prevent it to grow beyond its limit!
                 current_size_ = 0;
                 throw_spdlog_ex("rotating_file_sink: failed renaming " + filename_to_str(src) +
                                     " to " + filename_to_str(target),
-                                errno);
+                                rename_errno);
             }
         }
     }
@@ -172,13 +173,20 @@ SPDLOG_INLINE void rotating_file_sink<Mutex>::rotate_() {
 }
 
 // delete the target if exists, and rename the src file  to target
-// return true on success, false otherwise.
+// return true on success, false otherwise. on failure rename_errno is set to the errno of the
+// failing call, so that the caller can report the actual reason (errno is clobbered by the
+// subsequent retry delay and by successful calls).
 template <typename Mutex>
 SPDLOG_INLINE bool rotating_file_sink<Mutex>::rename_file_(const filename_t &src_filename,
-                                                           const filename_t &target_filename) {
+                                                           const filename_t &target_filename,
+                                                           int &rename_errno) {
     // try to delete the target file in case it already exists.
     (void)details::os::remove(target_filename);
-    return details::os::rename(src_filename, target_filename) == 0;
+    if (details::os::rename(src_filename, target_filename) != 0) {
+        rename_errno = errno;
+        return false;
+    }
+    return true;
 }
 
 }  // namespace sinks

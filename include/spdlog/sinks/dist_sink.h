@@ -9,6 +9,7 @@
 #include <spdlog/pattern_formatter.h>
 
 #include <algorithm>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -47,18 +48,55 @@ public:
     std::vector<std::shared_ptr<sink>> &sinks() { return sinks_; }
 
 protected:
+    // log to all the sub sinks, even if some of them fail, and propagate the first error
+    // (so that a single broken sink doesn't hide the message from the others).
     void sink_it_(const details::log_msg &msg) override {
+#ifdef SPDLOG_NO_EXCEPTIONS
         for (auto &sub_sink : sinks_) {
             if (sub_sink->should_log(msg.level)) {
                 sub_sink->log(msg);
             }
         }
+#else
+        std::exception_ptr first_err;
+        for (auto &sub_sink : sinks_) {
+            if (!sub_sink->should_log(msg.level)) {
+                continue;
+            }
+            try {
+                sub_sink->log(msg);
+            } catch (...) {
+                if (!first_err) {
+                    first_err = std::current_exception();
+                }
+            }
+        }
+        if (first_err) {
+            std::rethrow_exception(first_err);
+        }
+#endif
     }
 
     void flush_() override {
+#ifdef SPDLOG_NO_EXCEPTIONS
         for (auto &sub_sink : sinks_) {
             sub_sink->flush();
         }
+#else
+        std::exception_ptr first_err;
+        for (auto &sub_sink : sinks_) {
+            try {
+                sub_sink->flush();
+            } catch (...) {
+                if (!first_err) {
+                    first_err = std::current_exception();
+                }
+            }
+        }
+        if (first_err) {
+            std::rethrow_exception(first_err);
+        }
+#endif
     }
 
     void set_pattern_(const std::string &pattern) override {

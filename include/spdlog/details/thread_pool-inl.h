@@ -42,16 +42,23 @@ SPDLOG_INLINE thread_pool::thread_pool(size_t q_max_items, size_t threads_n)
 
 // message all threads to terminate gracefully join them
 SPDLOG_INLINE thread_pool::~thread_pool() {
+    // a destructor must not throw, so errors here can only be ignored - but the threads must be
+    // joined in any case, since they reference this object.
     SPDLOG_TRY {
         for (size_t i = 0; i < threads_.size(); i++) {
             post_async_msg_(async_msg(async_msg_type::terminate), async_overflow_policy::block);
         }
-
-        for (auto &t : threads_) {
-            t.join();
-        }
     }
     SPDLOG_CATCH_STD
+
+    for (auto &t : threads_) {
+        SPDLOG_TRY {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        SPDLOG_CATCH_STD
+    }
 }
 
 void SPDLOG_INLINE thread_pool::post_log(async_logger_ptr &&worker_ptr,
