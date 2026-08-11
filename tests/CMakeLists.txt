@@ -52,6 +52,9 @@ set(SPDLOG_UTESTS_SOURCES
     test_bin_to_hex.cpp
     test_ringbuffer.cpp
     test_timezone.cpp
+    test_dist_sink.cpp
+    test_log_msg_buffer.cpp
+    test_udp_sink.cpp
 )
 
 if(NOT SPDLOG_NO_EXCEPTIONS)
